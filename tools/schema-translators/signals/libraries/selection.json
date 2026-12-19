@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "message": "engine",
+  "record": "vehicle.Engine",
+  "bus": "can0",
+  "bindings": {
+    "csm": {
+      "engine:EngineData.RPM": "speed",
+      "engine:EngineData.Torque": "torque"
+    }
+  },
+  "fields": [
+    {
+      "key": "speed",
+      "name": "speed_raw"
+    },
+    {
+      "key": "torque",
+      "name": "torque_raw"
+    }
+  ]
+}

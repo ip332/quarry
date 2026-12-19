@@ -230,11 +230,56 @@ def compare(old, new):
     return dict(status="review" if changes else "unchanged", changes=changes)
 
 
+def project_library(spec, libraries):
+    from signal_model import select
+
+    refs = spec["bindings"]["csm"]
+    require(isinstance(refs, dict) and refs and all(
+        ref.count(".") == 1 for ref in refs), "expected CSM Message.Signal bindings")
+    views = select(libraries, list(refs))
+    require(len(views) == 1, "bind one library message per record")
+    qualified, view = next(iter(views.items()))
+    message = view["message"]
+    signals = message["signals"]
+    source = dict(format="csm", path=qualified, library=view["library"],
+                  sha256=view["sha256"], requested=view["requested"],
+                  provenance=message.get("provenance", {}))
+    normalized, extras = [], {}
+    for ref, key in refs.items():
+        raw = signals[ref.split(".")[1]]
+        signal = dict(raw, ref=ref)
+        metadata = {k: signal.pop(k) for k in ("ddi", "quality", "when") if k in signal}
+        if "when" in metadata:
+            condition = metadata["when"]
+            switch = dict(signals[condition["key"]], ref=condition["key"])
+            attributes = {k: switch.pop(k) for k in ("ddi", "quality") if k in switch}
+            dependency = normalize(switch, message["route"]["bytes"])
+            dependency.update(attributes)
+            metadata["when"] = dict(value=condition["value"], switch=dependency)
+        extras[key] = metadata
+        normalized.append(signal)
+    model = dict(version=1, message=spec["message"], route=message["route"],
+                 source=source, signals=normalized)
+    record, origin, brd = project(spec, [model], False)
+    for key, metadata in extras.items():
+        record["fields"][key]["signal"].update(metadata)
+    origin["signals"] = signals
+    return record, origin, brd
+
+
 def generate(args, work):
     manifest = read(args.manifest)
     specs = manifest if isinstance(manifest, list) else [manifest]
     require(specs, "empty manifest")
-    if args.model:
+    if args.library:
+        from signal_model import compose, load
+        loaded = []
+        for expected, path in args.library:
+            library = load(Path(path))
+            require(library["sha256"] == expected, f"{path}: library digest mismatch")
+            loaded.append(library)
+        libraries = compose(loaded)
+    elif args.model:
         models = [read(path) for path in args.model]
     else:
         from dbc_model import read_export
@@ -254,7 +299,10 @@ def generate(args, work):
     for spec in sorted(specs, key=lambda s: s["record"]):
         key = spec["message"]
         require(isinstance(key, str) and key and key not in records, "duplicate or empty message")
-        record, origin, brd = project(spec, models, not args.model)
+        if args.library:
+            record, origin, brd = project_library(spec, libraries)
+        else:
+            record, origin, brd = project(spec, models, not args.model)
         route = record["route"]
         address = (route["bus"], route["extended"], route["id"])
         require(address not in routes, f"duplicate route {address}")
@@ -299,6 +347,8 @@ def main():
     parser.add_argument("--exporter", type=executable, default="dbc_compiler")
     parser.add_argument("--proto", type=Path, help="J1939 dbc_model_v1.proto")
     inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--library", nargs=2, action="append", metavar=("SHA256", "PATH"),
+                        help="pinned Common Signal Model v1 library, repeatable")
     inputs.add_argument("--model", type=Path, action="append", help="normalized JSON, repeatable")
     inputs.add_argument("--textproto", type=Path, help="J1939 v1 export")
     inputs.add_argument("--dbc", type=Path, action="append", help="DBC input, repeatable")

@@ -46,6 +46,67 @@ class SignalsTest(unittest.TestCase):
             self.assertTrue(proc.stderr)
         return output
 
+    @unittest.skipUnless(os.environ.get("CSM_EXAMPLES"), "set CSM_EXAMPLES to J1939 fixtures")
+    def test_libraries(self):
+        import signal_model as sm
+        examples = Path(os.environ["CSM_EXAMPLES"])
+
+        def pin(name, lib):
+            path = self.tmp / (name + ".json")
+            path.write_bytes(sm.encode(lib))
+            path.chmod(0o444)
+            return ["--library", lib["sha256"], str(path)]
+
+        engine = sm.load(examples / "engine.csm.json")
+        implement = sm.load(examples / "implement.csm.json")
+        original = pin("original", engine)
+        self.spec["bindings"]["csm"] = {"engine:" + ref: key for ref, key in
+                                        self.spec["bindings"]["dbc"].items()}
+        baseline = self.run_tool("normalized")
+        both = self.run_tool("both", previous=baseline, inputs=original)
+        self.spec["fields"].pop()
+        del self.spec["bindings"]["csm"]["engine:EngineData.Torque"]
+        one = self.run_tool("one", 2, both, original)
+        again = self.run_tool("again", 2, both, original)
+        for path in one.iterdir():
+            if path.is_file():
+                self.assertEqual(path.read_bytes(), (again / path.name).read_bytes())
+        self.assertEqual(Path(original[-1]).read_bytes(), sm.encode(engine))
+        self.run_tool("badpin", 1, inputs=["--library", "0"*64, original[-1]])
+        self.run_tool("duplicate", 1, inputs=original * 2)
+
+        signals = engine["messages"]["EngineData"]["signals"]
+        signals["Torque"]["scale"] = "2"
+        manifest = dict(engine["manifest"], revision="2")
+        updated = pin("update", sm.build(manifest, engine["messages"]))
+        self.run_tool("same", previous=one, inputs=updated)
+        signals["RPM"]["scale"] = "2"
+        changed = pin("changed", sm.build(manifest, engine["messages"]))
+        self.run_tool("review", 2, one, changed)
+
+        private = copy.deepcopy(self.spec)
+        private.update(message="private", record="vehicle.Private",
+                       bindings={"csm": {"private:EngineData.RPM": "speed"}})
+        rate = copy.deepcopy(self.spec)
+        rate.update(message="implement", record="vehicle.Implement",
+                    bindings={"csm": {"implement:Implement.Rate": "rate"}},
+                    fields=[{"key": "rate", "name": "rate_raw"}])
+        engine["messages"]["EngineData"]["route"].update(id=0x18FF0011, extended=True)
+        fleet = pin("fleet", sm.build(dict(manifest, protocol="j1939"), engine["messages"]))
+        engine["messages"]["EngineData"]["route"].update(id=310, extended=False)
+        extension = pin("ext", sm.build(dict(manifest, library="private"), engine["messages"]))
+        iso = pin("iso", sm.build(dict(implement["manifest"], protocol="isobus"),
+                                  implement["messages"]))
+        inputs = fleet + extension + iso
+        result = self.run_tool("mixed", inputs=inputs, specs=[self.spec, rate, private])
+        fields = load(result / "mapping.json")["records"]["implement"]["fields"]
+        self.assertEqual(list(fields), ["rate"])
+        self.assertEqual(fields["rate"]["signal"]["when"]["switch"]["bits"], list(range(8)))
+        for index, ref in enumerate(["EngineData.RPM", "engine:EngineData.Unknown",
+                                     "engine:EngineData.*"]):
+            self.spec["bindings"]["csm"] = {ref: "speed"}
+            self.run_tool("invalid" + str(index), 1, inputs=inputs)
+
     def test_order_decimal_and_provenance(self):
         base = self.run_tool("base")
         self.model["signals"].reverse()

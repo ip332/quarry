@@ -1,9 +1,9 @@
 # Building private signal libraries
 
 Use the J1939 Common Signal Model v1 CLI to import whole databases once.
-Select signals separately for each application. This procedure ends at the
-selection JSON. The Quarry #136 translator still expects its own model format.
-Direct CSM ingestion is tracked in Quarry #138.
+Select signals separately for each application. For manual selection, stop at the
+selection JSON. For Quarry generation, use the original libraries directly.
+See the final section for the Quarry #138 workflow.
 
 ## Check the offline toolchain
 
@@ -92,3 +92,33 @@ bus names and selectors privately. Rebuild into a fresh directory and compare
 each file with cmp. On updates review changed routes, units, scales and
 selected keys before promoting the new release. Keep the previous set for
 rollback. Publish only artifacts explicitly cleared for redistribution.
+
+## Generate Quarry artifacts directly from installed libraries
+
+Run from the signals directory with the J1939 feature/25-common-signal-model
+checkout (tested with 84b05e3) and the QBS v1 schema compiler. This path
+uses the shared Python selector and requires no DBC, XML, exporter or protobuf.
+Use a new output directory.
+
+```sh
+export PYTHONPATH="$J1939"
+export CSM_EXAMPLES="$J1939/examples/signal_libraries"
+python3 -B signals.py --manifest libraries/selection.json \
+  --library 3840b428875a3782d9963a62c5a49271e57f0710f1ffb4acc743c434e7bd6c67 "$CSM_EXAMPLES/engine.csm.json" \
+  --compiler "$HOST/quarry-schema-compiler" --out /tmp/quarry-csm-engine
+QUARRY_COMPILER="$HOST/quarry-schema-compiler" python3 -B test_signals.py
+```
+
+Repeat --library with the trusted CSM envelope digest and path for each
+approved or private library. Use the original library files. The translator
+invokes selection itself. Each bindings.csm object maps library:Message.Signal
+to a stable application field key. Omit the library only for unique messages.
+Bind one message per record. Overlapping projected fields remain unsupported.
+
+Inspect provenance.json for selected names, release metadata, digest and
+switch dependencies. Only requested signals become BRD fields. The mapping
+includes switch layout and match value for conditional signals. Pass
+--previous pointing to an approved mapping.json on upgrade. Unselected
+changes can update provenance without triggering migration. Selected changes
+or changed compiled IDs require review (exit 2). The generated C adapter
+demonstration is pending Quarry #137.
