@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "record": "vehicle.Engine",
+  "message": "engine",
+  "bindings": {
+    "dbc": {"EngineData.RPM": "speed", "EngineData.Torque": "torque"},
+    "arxml": {"/Powertrain/CrankSpeed": "speed", "/Powertrain/ActualTorque": "torque"}
+  },
+  "fields": [
+    {"key": "speed", "name": "speed_raw"},
+    {"key": "torque", "name": "torque_raw"}
+  ]
+}

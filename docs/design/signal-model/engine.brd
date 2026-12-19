@@ -1,0 +1,9 @@
+namespace: vehicle
+record: Engine
+version: 1
+type: data
+fields:
+  speed_raw:
+    type: uint16
+  torque_raw:
+    type: int16

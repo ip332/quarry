@@ -2,6 +2,9 @@
 
 This directory contains tools built from the compiler libraries.
 
+See the [standalone signal translator](schema-translators/signals/README.md)
+for host-side CAN signal mapping and compatibility checks.
+
 ## Release artifact validation
 
 The expected public release assets are declared in

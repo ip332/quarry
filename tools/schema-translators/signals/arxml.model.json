@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "source": {"format": "arxml", "path": "vehicle.arxml"},
+  "message": "engine",
+  "route": {"bus": "can0", "extended": false, "id": 291, "bytes": 4},
+  "signals": [
+    {"ref": "/Powertrain/ActualTorque", "start": 16, "width": 12, "order": "little", "signed": true,
+     "scale": "5e-1", "offset": "0", "minimum": "-1024", "maximum": "1023.50", "unit": "Nm"},
+    {"ref": "/Powertrain/CrankSpeed", "start": 0, "width": 16, "order": "little", "signed": false,
+     "scale": "0.1250", "offset": "0", "minimum": "0", "maximum": "8191.875", "unit": "rpm"}
+  ]
+}
