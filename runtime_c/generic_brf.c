@@ -1,5 +1,7 @@
 #include "quarry/runtime_c/generic_brf.h"
 
+#include "generic_brf_varuint.h"
+
 #include <string.h>
 
 #define quarry_brf_validate quarry_brf_validate_impl
@@ -17,22 +19,6 @@ static uint32_t uw(const uint8_t* p, uint8_t width) {
 }
 static bool range(size_t at, size_t length, size_t total) {
     return at <= total && length <= total - at;
-}
-static bool read_varuint(const uint8_t* p, size_t n, size_t* cursor, size_t* out) {
-    size_t value = 0U;
-    unsigned shift = 0U;
-    while (*cursor < n && shift < sizeof(size_t) * 8U) {
-        const uint8_t byte = p[(*cursor)++];
-        if (shift >= sizeof(size_t) * 8U - 7U && (byte & 0x7fU) > (SIZE_MAX >> shift))
-            return false;
-        value |= ((size_t)(byte & 0x7fU)) << shift;
-        if ((byte & 0x80U) == 0U) {
-            *out = value;
-            return true;
-        }
-        shift += 7U;
-    }
-    return false;
 }
 static bool utf8(const uint8_t* p, size_t n) {
     size_t i = 0U;

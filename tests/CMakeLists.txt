@@ -503,3 +503,4 @@ add_test(NAME generated_code_identity_fast_test
 set_tests_properties(generated_code_identity_fast_test PROPERTIES LABELS "identity-fast")
 
 add_quarry_gtest(typed_record_test runtime_c/typed_record_test.cpp quarry_runtime_c)
+add_quarry_gtest(generic_varuint_test runtime_c/generic_varuint_test.cpp quarry_runtime_c)

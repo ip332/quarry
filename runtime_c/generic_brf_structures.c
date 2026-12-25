@@ -1,5 +1,7 @@
 #include "quarry/runtime_c/generic_brf.h"
 
+#include "generic_brf_varuint.h"
+
 #include <string.h>
 
 static uint16_t be16(const uint8_t* p) { return (uint16_t)(((uint16_t)p[0] << 8U) | p[1]); }
@@ -14,29 +16,6 @@ static bool mul_ok(size_t a, size_t b, size_t* out) {
         return false;
     *out = a * b;
     return true;
-}
-static bool add_ok(size_t a, size_t b, size_t* out) {
-    if (b > SIZE_MAX - a)
-        return false;
-    *out = a + b;
-    return true;
-}
-static bool varuint(const uint8_t* p, size_t n, size_t* cursor, uint64_t* out) {
-    uint64_t value = 0U;
-    size_t start = *cursor;
-    for (size_t i = 0U; i < 10U && *cursor < n; ++i) {
-        const uint8_t byte = p[(*cursor)++];
-        if (value > (UINT64_MAX >> 7U))
-            return false;
-        value = (value << 7U) | (uint64_t)(byte & 0x7fU);
-        if ((byte & 0x80U) == 0U) {
-            if (i > 0U && p[start] == 0U)
-                return false;
-            *out = value;
-            return true;
-        }
-    }
-    return false;
 }
 static bool utf8_ok(const uint8_t* p, size_t n) {
     for (size_t i = 0U; i < n;) {
@@ -215,9 +194,10 @@ quarry_brf_validate_graph_impl(const quarry_qbs_view_t* q, const quarry_qbs_reco
             if (t->code == 13U && !utf8_ok(bytes + f->brf_offset + value_off, value_len))
                 return fail_view(out, QUARRY_GENERIC_MALFORMED_BRF);
             if (t->code == 16U) {
+                const uint8_t* payload = bytes + f->brf_offset + value_off;
                 size_t c = 0U;
-                uint64_t count = 0U;
-                if (!varuint(bytes + f->brf_offset + value_off, value_len, &c, &count) ||
+                size_t count = 0U;
+                if (!read_varuint(payload, value_len, &c, &count) ||
                     count > t->max_elements)
                     return fail_view(out, QUARRY_GENERIC_MALFORMED_BRF);
                 if (limits != NULL && limits->max_array_elements != 0U &&
@@ -232,17 +212,16 @@ quarry_brf_validate_graph_impl(const quarry_qbs_view_t* q, const quarry_qbs_reco
                 const quarry_qbs_type_view_t* et = &q->types[t->reference];
                 if (et->code == 15U) {
                     const quarry_qbs_record_view_t* child_schema = &q->records[et->reference];
-                    for (uint64_t k = 0U; k < count; ++k) {
+                    for (size_t k = 0U; k < count; ++k) {
                         size_t child_len = child_schema->complete_fixed_record_size;
                         if (child_schema->variable_size) {
-                            uint64_t nlen = 0U;
-                            if (!varuint(bytes + f->brf_offset + value_off, value_len, &c, &nlen) ||
-                                nlen == 0U)
+                            if (!read_varuint(payload, value_len, &c, &child_len) ||
+                                child_len == 0U)
                                 return fail_view(out, QUARRY_GENERIC_MALFORMED_BRF);
-                            child_len = (size_t)nlen;
                         }
-                        if (!span_ok(c, child_len, value_len) ||
-                            element_count >= w->array_element_capacity ||
+                        if (!span_ok(c, child_len, value_len))
+                            return fail_view(out, QUARRY_GENERIC_MALFORMED_BRF);
+                        if (element_count >= w->array_element_capacity ||
                             node_count >= w->node_capacity || frame_count >= w->frame_capacity)
                             return fail_view(out, QUARRY_GENERIC_WORKSPACE_EXHAUSTED);
                         size_t child_rel = c;
@@ -279,15 +258,26 @@ quarry_brf_validate_graph_impl(const quarry_qbs_view_t* q, const quarry_qbs_reco
                     }
                     if (c != value_len)
                         return fail_view(out, QUARRY_GENERIC_MALFORMED_BRF);
+                } else if (et->code == 13U || et->code == 14U) {
+                    for (size_t k = 0U; k < count; ++k) {
+                        size_t len = 0U;
+                        if (!read_varuint(payload, value_len, &c, &len) ||
+                            len > et->max_bytes || !span_ok(c, len, value_len) ||
+                            (et->code == 13U && !utf8_ok(payload + c, len)))
+                            return fail_view(out, QUARRY_GENERIC_MALFORMED_BRF);
+                        c += len;
+                    }
+                    if (c != value_len)
+                        return fail_view(out, QUARRY_GENERIC_MALFORMED_BRF);
                 } else {
                     size_t width = et->encoded_width;
                     if (et->code == 1U && width != 1U)
                         return fail_view(out, QUARRY_GENERIC_MALFORMED_BRF);
                     size_t bytes_needed = 0U;
-                    if (!mul_ok((size_t)count, width, &bytes_needed) ||
+                    if (!mul_ok(count, width, &bytes_needed) ||
                         bytes_needed != value_len - c)
                         return fail_view(out, QUARRY_GENERIC_MALFORMED_BRF);
-                    for (uint64_t k = 0U; k < count; ++k) {
+                    for (size_t k = 0U; k < count; ++k) {
                         const uint8_t* ep =
                             bytes + f->brf_offset + value_off + c + (size_t)k * width;
                         if (et->code == 1U && ep[0] > 1U)
@@ -418,8 +408,8 @@ static quarry_generic_status_t array_value(const quarry_brf_record_view_t* r, ui
     if (!span_ok(off, len, r->size))
         return QUARRY_GENERIC_MALFORMED_BRF;
     size_t cursor = 0U;
-    uint64_t count = 0U;
-    if (!varuint(r->bytes + off, len, &cursor, &count) || count > t->max_elements)
+    size_t count = 0U;
+    if (!read_varuint(r->bytes + off, len, &cursor, &count) || count > t->max_elements)
         return QUARRY_GENERIC_MALFORMED_BRF;
     if (t->reference >= r->qbs->type_count)
         return QUARRY_GENERIC_MALFORMED_QBS;
@@ -455,26 +445,28 @@ static quarry_generic_status_t array_element(const quarry_brf_record_view_t* r,
         return QUARRY_GENERIC_INVALID_ARGUMENT;
     if (index >= a->count || a->element_type >= r->qbs->type_count)
         return QUARRY_GENERIC_INVALID_ARGUMENT;
+    if (!span_ok(a->payload_offset, a->payload_size, r->size))
+        return QUARRY_GENERIC_MALFORMED_BRF;
     const quarry_qbs_type_view_t* t = &r->qbs->types[a->element_type];
     size_t offset = a->payload_offset;
     if (t->code == 13U || t->code == 14U || t->code == 15U) {
         size_t cursor = 0U;
-        uint64_t len = 0U;
+        size_t len = 0U;
         for (size_t i = 0U; i <= index; ++i) {
-            if (!varuint(r->bytes + a->payload_offset, a->payload_size, &cursor, &len) ||
+            if (!read_varuint(r->bytes + a->payload_offset, a->payload_size, &cursor, &len) ||
                 len > a->payload_size - cursor)
                 return QUARRY_GENERIC_MALFORMED_BRF;
             offset = a->payload_offset + cursor;
-            cursor += (size_t)len;
+            cursor += len;
         }
         *p = r->bytes + offset;
-        *width = (size_t)len;
+        *width = len;
         return QUARRY_GENERIC_OK;
     }
-    if (!mul_ok(index, t->encoded_width, &offset) || !add_ok(offset, a->payload_offset, &offset) ||
-        !span_ok(offset, t->encoded_width, r->size))
+    if (!mul_ok(index, t->encoded_width, &offset) ||
+        !span_ok(offset, t->encoded_width, a->payload_size))
         return QUARRY_GENERIC_MALFORMED_BRF;
-    *p = r->bytes + offset;
+    *p = r->bytes + a->payload_offset + offset;
     *width = t->encoded_width;
     return QUARRY_GENERIC_OK;
 }
@@ -698,16 +690,23 @@ quarry_generic_status_t quarry_brf_record_array_get(const quarry_brf_record_view
         memset(out, 0, sizeof(*out));
     if (r == NULL || a == NULL || out == NULL || r->workspace == NULL)
         return QUARRY_GENERIC_INVALID_ARGUMENT;
-    if (index >= a->count || a->relation_index >= r->workspace->array_capacity)
+    if (index >= a->count || a->relation_index >= r->workspace->array_count ||
+        r->node_index >= r->workspace->node_count)
         return QUARRY_GENERIC_INVALID_ARGUMENT;
     const quarry_brf_record_array_relation_t* relation = &r->workspace->arrays[a->relation_index];
-    if (index >= relation->count ||
-        relation->element_start > r->workspace->array_element_capacity - index)
+    if (relation->parent_node != r->node_index || index >= relation->count ||
+        !span_ok(relation->element_start, relation->count, r->workspace->array_element_count))
         return QUARRY_GENERIC_INVALID_ARGUMENT;
     const uint32_t node = r->workspace->array_elements[relation->element_start + index];
-    if (node >= r->workspace->node_capacity || !r->workspace->nodes[node].complete)
+    if (node >= r->workspace->node_count || !r->workspace->nodes[node].complete)
         return QUARRY_GENERIC_MALFORMED_BRF;
     const quarry_brf_record_node_t* n = &r->workspace->nodes[node];
+    // Node offsets are root-relative, array offsets are parent-relative.
+    const size_t parent_offset = r->workspace->nodes[r->node_index].brf_offset;
+    if (!span_ok(a->payload_offset, a->payload_size, r->size) ||
+        n->brf_offset < parent_offset || n->brf_offset - parent_offset < a->payload_offset ||
+        !span_ok(n->brf_offset - parent_offset - a->payload_offset, n->brf_size, a->payload_size))
+        return QUARRY_GENERIC_MALFORMED_BRF;
     out->qbs = r->qbs;
     out->schema = &r->qbs->records[n->qbs_record_index];
     out->bytes = r->root_bytes + n->brf_offset;
