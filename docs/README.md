@@ -77,6 +77,13 @@ maintained.
 These documents define records, schemas, generated artifacts, and the
 compile-time model used by production systems.
 
+## Feasibility assessments
+
+* [External binary layout processing](design/external-binary-layout-feasibility.md)
+  describes the [#145](https://github.com/ip332/quarry/issues/145) Stage A
+  assessment and [owner decisions](design/external-binary-layout-feasibility.md#13-owner-decisions).
+  Stage B covers a design proposal only. BRF and QBS remain unchanged.
+
 ## Backend Design
 
 1. [`backend-api.md`](backend-api.md)
